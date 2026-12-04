@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Randevu Al</title>
+<style>
+:root{--bg:#f6f5f1;--card:#fff;--tx:#1d1d1b;--mut:#6b6a64;--ac:#2f6f5e;--act:#fff;--bd:#dedcd4;--bad:#b3261e}
+@media (prefers-color-scheme:dark){:root{--bg:#161615;--card:#212120;--tx:#f0efe9;--mut:#a3a199;--ac:#6fc2a9;--act:#10201b;--bd:#3a3935;--bad:#f2928b}}
+*{box-sizing:border-box}html{color-scheme:light dark}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:520px;margin:0 auto;padding:20px 16px 48px}
+h1{font-size:24px;margin:8px 0 4px}h2{font-size:18px;margin:0 0 12px}
+p.s{color:var(--mut);margin:0 0 20px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:18px;margin-bottom:18px}
+label{display:block;font-size:14px;color:var(--mut);margin:12px 0 4px}
+input{width:100%;padding:11px 12px;border:1px solid var(--bd);border-radius:10px;background:var(--bg);color:var(--tx);font:inherit}
+.slots{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:4px}
+.slot{padding:10px 0;border:1px solid var(--bd);border-radius:10px;background:var(--bg);color:var(--tx);font:inherit;cursor:pointer}
+.slot.on{background:var(--ac);color:var(--act);border-color:var(--ac)}
+.slot:disabled{opacity:.35;text-decoration:line-through;cursor:not-allowed}
+.btn{width:100%;margin-top:18px;padding:13px;border:0;border-radius:10px;background:var(--ac);color:var(--act);font:inherit;font-weight:600;cursor:pointer}
+.btn:disabled{opacity:.5}
+.msg{margin-top:12px;font-size:14px}.ok{color:var(--ac)}.err{color:var(--bad)}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--bd)}
+.row:first-of-type{border-top:0}
+.row small{color:var(--mut);display:block}
+.del,.link{border:1px solid var(--bd);background:none;color:var(--bad);border-radius:8px;padding:6px 10px;font:inherit;cursor:pointer}
+.link{color:var(--mut);border:0;text-decoration:underline;display:block;margin:0 auto;font-size:14px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <h1>Randevu Al</h1>
+  <p class="s">Tarih ve saat seç, bilgilerini bırak.</p>
+
+  <div class="card">
+    <label for="name">Ad Soyad</label><input id="name" autocomplete="name">
+    <label for="phone">Telefon</label><input id="phone" type="tel" autocomplete="tel">
+    <label for="date">Tarih</label><input id="date" type="date">
+    <label>Saat</label><div class="slots" id="slots"></div>
+    <button class="btn" id="send">Randevu Al</button>
+    <div class="msg" id="msg"></div>
+  </div>
+
+  <!-- Yönetici girişi -->
+  <button class="link" id="showLogin">Yönetici girişi</button>
+  <div class="card" id="loginBox" hidden>
+    <h2>Yönetici girişi</h2>
+    <label for="email">E-posta</label><input id="email" type="email" autocomplete="username">
+    <label for="pass">Şifre</label><input id="pass" type="password" autocomplete="current-password">
+    <button class="btn" id="loginBtn">Giriş yap</button>
+    <div class="msg" id="loginMsg"></div>
+  </div>
+
+  <!-- Yönetici paneli: sadece giriş yapınca görünür -->
+  <div class="card" id="admin" hidden>
+    <h2>Gelen randevular</h2>
+    <div id="list"></div>
+    <button class="link" id="logout" style="margin-top:12px">Çıkış yap</button>
+  </div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// >>> Supabase panelinden (Project Settings > API) kendi değerlerini yapıştır <<<
+const SUPABASE_URL = "https://ozhvqidxlegrischahfz.supabase.co/rest/v1/";
+const SUPABASE_ANON_KEY = "sb_publishable_lLQ6hkb8AeC4HVAssQEq9A_DRxdDchJ";
+
+const HOURS = ["09:00","10:00","11:00","12:00","13:00","14:00","15:00","16:00"];
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const $ = id => document.getElementById(id);
+let taken = new Set(), chosen = null, pendingDel = null;
+
+const dateEl = $("date");
+const today = new Date(); today.setMinutes(today.getMinutes() - today.getTimezoneOffset());
+dateEl.min = dateEl.value = today.toISOString().slice(0, 10);
+
+function say(el, t, cls){ el.textContent = t; el.className = "msg " + (cls || ""); }
+
+/* ---------- Randevu alma ---------- */
+function renderSlots(){
+  const box = $("slots"); box.textContent = "";
+  HOURS.forEach(h => {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "slot" + (chosen === h ? " on" : "");
+    b.textContent = h; b.disabled = taken.has(h);
+    b.onclick = () => { chosen = h; renderSlots(); };
+    box.appendChild(b);
+  });
+}
+async function loadTaken(){
+  const { data } = await sb.rpc("taken_times", { d: dateEl.value });
+  taken = new Set(data || []); renderSlots();
+}
+dateEl.onchange = () => { chosen = null; loadTaken(); };
+loadTaken();
+
+$("send").onclick = async () => {
+  const name = $("name").value.trim(), phone = $("phone").value.trim(), date = dateEl.value;
+  if (!name || !phone || !date || !chosen){ say($("msg"), "Lütfen tüm alanları doldur ve bir saat seç.", "err"); return; }
+  $("send").disabled = true;
+  const { error } = await sb.from("appointments").insert({ name, phone, date, time: chosen });
+  if (error){
+    say($("msg"), error.code === "23505" ? "Bu saat az önce doldu, başka bir saat seç." : "Kaydedilemedi, tekrar dene.", "err");
+  } else {
+    say($("msg"), "Randevun alındı: " + date + " – " + chosen, "ok");
+    $("name").value = ""; $("phone").value = ""; chosen = null;
+  }
+  $("send").disabled = false; loadTaken();
+};
+
+/* ---------- Yönetici ---------- */
+$("showLogin").onclick = () => { $("loginBox").hidden = !$("loginBox").hidden; };
+
+$("loginBtn").onclick = async () => {
+  const { error } = await sb.auth.signInWithPassword({ email: $("email").value.trim(), password: $("pass").value });
+  if (error) say($("loginMsg"), "E-posta veya şifre hatalı.", "err");
+  else { $("pass").value = ""; say($("loginMsg"), ""); }
+};
+$("logout").onclick = () => sb.auth.signOut();
+
+async function loadList(){
+  const { data, error } = await sb.from("appointments").select("*").order("date").order("time");
+  const box = $("list"); box.textContent = "";
+  if (error || !data.length){
+    const p = document.createElement("p"); p.className = "s";
+    p.textContent = error ? "Liste okunamadı (bu hesap yönetici değil olabilir)." : "Henüz randevu yok.";
+    box.appendChild(p); return;
+  }
+  data.forEach(x => {
+    const row = document.createElement("div"); row.className = "row";
+    const info = document.createElement("div");
+    const t = document.createElement("strong"); t.textContent = x.date + " – " + x.time;
+    const s = document.createElement("small"); s.textContent = x.name + " · " + x.phone;
+    info.append(t, s);
+    const btn = document.createElement("button"); btn.className = "del";
+    btn.textContent = pendingDel === x.id ? "Emin misin?" : "Sil";
+    btn.onclick = async () => {
+      if (pendingDel !== x.id){ pendingDel = x.id; loadList(); return; }
+      pendingDel = null;
+      await sb.from("appointments").delete().eq("id", x.id);
+      loadList(); loadTaken();
+    };
+    row.append(info, btn); box.appendChild(row);
+  });
+}
+
+sb.auth.onAuthStateChange((_evt, session) => {
+  const on = !!session;
+  $("admin").hidden = !on;
+  $("loginBox").hidden = on || $("loginBox").hidden;
+  $("showLogin").hidden = on;
+  if (on) loadList();
+});
+</script>
+</body>
+</html>
